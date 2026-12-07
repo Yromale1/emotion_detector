@@ -32,7 +32,7 @@ emotion_detector/
 ### Install Dependencies
 
 ```bash
-pip install opencv-python torch torchvision onnx-runtime
+pip install opencv-python torch torchvision
 ```
 
 ### Install FaceDetector
