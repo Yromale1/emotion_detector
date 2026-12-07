@@ -27,7 +27,6 @@ emotion_detector/
 - OpenCV (`cv2`)
 - PyTorch (`torch`)
 - Torchvision
-- ONNX Runtime
 
 ### Install Dependencies
 
