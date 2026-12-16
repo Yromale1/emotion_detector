@@ -42,6 +42,13 @@ face_detector = cv2.FaceDetectorYN.create(
     top_k=5000
 )
 
+frame_count = 0
+
+x1 = 0
+y1 = 0
+x2 = 1920
+y2 = 1080
+
 while True:
     ret, frame = cap.read()
     if not ret:
@@ -54,28 +61,29 @@ while True:
     M = cv2.getRotationMatrix2D(((cols-1)/2.0,(rows-1)/2.0),90,1)
     frame = cv2.warpAffine(frame, M, (cols, rows))
 
-    _, faces = face_detector.detect(frame)
+    if frame_count % 10 == 0:
+        _, faces = face_detector.detect(frame)
 
-    if faces is not None:
-        for face in faces:
-            x, y, bw, bh = face[:4].astype(int)
+        if faces is not None:
+            for face in faces:
+                x, y, bw, bh = face[:4].astype(int)
 
-            pad_x = 100
-            pad_y = 150
-            
-            x1 = max(0, x - pad_x)
-            y1 = max(0, y - pad_y)
-            x2 = min(cols, x + bw + pad_x)
-            y2 = min(rows, y + bh + pad_y)
+                pad_x = 100
+                pad_y = 150
+                
+                x1 = max(0, x - pad_x)
+                y1 = max(0, y - pad_y)
+                x2 = min(cols, x + bw + pad_x)
+                y2 = min(rows, y + bh + pad_y)
 
-            cv2.rectangle(frame, (x1, y1), (x2, y2), (40, 255, 40), 2)
+                cv2.rectangle(frame, (x1, y1), (x2, y2), (40, 255, 40), 2)
 
-            frame = frame[y1:y2, x1:x2]
+    frame_count +=1
     
     if frame.size > 0:
-        gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        gray_frame = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
 
-        img_tensor = transform(frame).to(device)
+        img_tensor = transform(frame[y1:y2, x1:x2]).to(device)
         
         with torch.no_grad():
             output = model(img_tensor.unsqueeze(0))
