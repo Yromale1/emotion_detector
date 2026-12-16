@@ -1,16 +1,30 @@
 import os
+import time
 import cv2
 import torch
 import torch.nn.functional as F
 from torchvision.transforms import v2
-from dotenv import load_dotenv
+import ps_drone3
 
 from model import EmotionDetectorCNN
 
-load_dotenv()
+drone = ps_drone3.Drone()
+drone.startup()
 
-url = os.getenv("IP_WEBCAM_URL")
-cap = cv2.VideoCapture(url)
+drone.reset()
+while (drone.getBattery()[0]==-1): time.sleep(0.1)
+print("Battery: "+str(drone.getBattery()[0])+"% "+str(drone.getBattery()[1]))
+drone.useDemoMode(True)
+
+drone.setConfigAllID()                              # Go to multiconfiguration-mode
+drone.sdVideo()                                     # Choose lower resolution (try hdVideo())
+drone.frontCam()                                    # Choose front view
+CDC = drone.ConfigDataCount
+while CDC==drone.ConfigDataCount: time.sleep(0.001) # Wait until it is done (after resync)
+drone.startVideo()                                  # Start video-function
+drone.showVideo()                                   # Display the video
+
+IMC =    drone.VideoImageCount
 
 labels = ['angry', 'disgust', 'fear', 'happy', 'neutral', 'sad', 'surprise']
 
@@ -42,75 +56,89 @@ face_detector = cv2.FaceDetectorYN.create(
     top_k=5000
 )
 
+x1 = 0
+y1 = 0
+x2 = 1920
+y2 = 1080
+
 while True:
-    ret, frame = cap.read()
-    if not ret:
-        break
+    try:
+        while drone.VideoImageCount==IMC: time.sleep(0.01) 
+        IMC = drone.VideoImageCount
 
-    rows ,cols, _ = frame.shape
+        frame = drone.VideoImage
 
-    face_detector.setInputSize((cols, rows))
+        rows ,cols, _ = frame.shape
 
-    M = cv2.getRotationMatrix2D(((cols-1)/2.0,(rows-1)/2.0),90,1)
-    frame = cv2.warpAffine(frame, M, (cols, rows))
+        face_detector.setInputSize((cols, rows))
 
-    _, faces = face_detector.detect(frame)
+        # M = cv2.getRotationMatrix2D(((cols-1)/2.0,(rows-1)/2.0),90,1)
+        # frame = cv2.warpAffine(frame, M, (cols, rows))
 
-    if faces is not None:
-        for face in faces:
-            x, y, bw, bh = face[:4].astype(int)
 
-            pad_x = 100
-            pad_y = 150
+        if IMC % 10 == 0:
+            _, faces = face_detector.detect(frame)
+
+            if faces is not None:
+                for face in faces:
+                    x, y, bw, bh = face[:4].astype(int)
+
+                    pad_x = 100
+                    pad_y = 150
+                    
+                    x1 = max(0, x - pad_x)
+                    y1 = max(0, y - pad_y)
+                    x2 = min(cols, x + bw + pad_x)
+                    y2 = min(rows, y + bh + pad_y)
+
+        cv2.rectangle(frame, (x1, y1), (x2, y2), (40, 255, 40), 2)
+        
+        if frame.size > 0:
+            gray_frame = cv2.cvtColor(frame[y1:y2, x1:x2], cv2.COLOR_BGR2GRAY)
+
+            img_tensor = transform(frame[y1:y2, x1:x2]).to(device)
             
-            x1 = max(0, x - pad_x)
-            y1 = max(0, y - pad_y)
-            x2 = min(cols, x + bw + pad_x)
-            y2 = min(rows, y + bh + pad_y)
+            with torch.no_grad():
+                output = model(img_tensor.unsqueeze(0))
+                probs = F.softmax(output, dim=1)
 
-            cv2.rectangle(frame, (x1, y1), (x2, y2), (40, 255, 40), 2)
+                pred = torch.argmax(probs, dim=1).item()
+                confidence = probs[0][pred].item()
 
-            frame = frame[y1:y2, x1:x2]
-    
-    if frame.size > 0:
-        gray_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                predicted_emotion = labels[pred]
 
-        img_tensor = transform(frame).to(device)
+                print(f"\nPrediction:")
+                print(f"  Emotion: {predicted_emotion}")
+                print(f"  Confidence: {confidence:.2%}")
+
+            img_float = img_tensor.cpu() * 2.0 - 1.0
+            img_array = img_float.permute(1, 2, 0).detach().numpy()
+
+            if img_array.shape[2] == 1:
+                img_display = cv2.cvtColor((img_array * 255).astype('uint8'), cv2.COLOR_GRAY2RGB)
         
-        with torch.no_grad():
-            output = model(img_tensor.unsqueeze(0))
-            probs = F.softmax(output, dim=1)
-
-            pred = torch.argmax(probs, dim=1).item()
-            confidence = probs[0][pred].item()
-
-            predicted_emotion = labels[pred]
-
-            print(f"\nPrediction:")
-            print(f"  Emotion: {predicted_emotion}")
-            print(f"  Confidence: {confidence:.2%}")
-
-        img_float = img_tensor.cpu() * 2.0 - 1.0
-        img_array = img_float.permute(1, 2, 0).detach().numpy()
-
-        if img_array.shape[2] == 1:
-            img_display = cv2.cvtColor((img_array * 255).astype('uint8'), cv2.COLOR_GRAY2RGB)
-    
-        color = color_map.get(predicted_emotion, (255, 255, 0))
-        font_scale = 0.6
-    
-        cv2.putText(frame, f"Emotion: {predicted_emotion}", 
-                    (3, int(frame.shape[0] * 0.8)),
-                    cv2.FONT_HERSHEY_SIMPLEX, font_scale, color, 1)
+            color = color_map.get(predicted_emotion, (255, 255, 0))
+            font_scale = 0.6
         
-        cv2.imshow("Resized image", img_display)
-    
-        cv2.imshow("Phone Camera", frame)
+            cv2.putText(frame, f"Emotion: {predicted_emotion}", 
+                        (3, int(frame.shape[0] * 0.8)),
+                        cv2.FONT_HERSHEY_SIMPLEX, font_scale, color, 1)
+            
+            cv2.imshow("Resized image", img_display)
+        
+            cv2.imshow("Phone Camera", frame)
 
-    if cv2.waitKey(1) & 0xFF == ord("q"):
-        break
+        if cv2.waitKey(1) & 0xFF == ord("q"):
+            break
+    except KeyboardInterrupt:
+        drone.shutdown()
+        cv2.destroyAllWindows()
+    except Exception as e:
+        print(e)
+        drone.shutdown()
+        cv2.destroyAllWindows()
 
 
 
-cap.release()
+drone.shutdown()
 cv2.destroyAllWindows()
